@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isEmailVerified() {
+      return request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Type Validations ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+             data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 256 &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'status', 'createdAt']) &&
+             data.ownerId == request.auth.uid &&
+             data.title is string && data.title.size() <= 200 &&
+             data.status in ['active', 'archived', 'completed'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['projectId', 'title', 'status', 'createdAt']) &&
+             data.projectId is string &&
+             data.title is string && data.title.size() <= 200 &&
+             data.status in ['todo', 'in-progress', 'done'] &&
+             data.createdAt is timestamp &&
+             (data.get('decomposition', []) is list && data.get('decomposition', []).size() <= 50);
+    }
+
+    // --- Matches ---
+
+    // 2. Users Collection
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidUser(incoming());
+    }
+
+    // 3. Projects Collection
+    match /projects/{projectId} {
+      allow list, get: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isEmailVerified() && isValidProject(incoming());
+      allow update: if isSignedIn() && isOwner(existing().ownerId) && isValidProject(incoming()) && 
+                    incoming().diff(existing()).affectedKeys().hasOnly(['title', 'strategy', 'goal', 'status', 'updatedAt']);
+      allow delete: if isSignedIn() && isOwner(existing().ownerId);
+
+      // 4. Tasks Subcollection
+      match /tasks/{taskId} {
+        // Relational Sync: Check parent project ownership
+        function isProjectOwner() {
+          return get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+        }
+
+        allow list: if isSignedIn() && isProjectOwner();
+        allow get: if isSignedIn() && isProjectOwner();
+        allow create: if isSignedIn() && isEmailVerified() && isProjectOwner() && isValidTask(incoming());
+        allow update: if isSignedIn() && isProjectOwner() && isValidTask(incoming()) &&
+                      incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'status', 'priority', 'order', 'decomposition', 'updatedAt']);
+        allow delete: if isSignedIn() && isProjectOwner();
+      }
+    }
+  }
+}

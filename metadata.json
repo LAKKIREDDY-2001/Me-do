@@ -1,0 +1,6 @@
+{
+  "name": "MeDo Muse: AI Creative Strategist",
+  "description": "Turn raw ideas into structured execution roadmaps with AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
